@@ -1,16 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, CircleHelp, Clock3, Crown, LogOut, Minus, Plus, RotateCcw, Sparkles, Trophy, UserRound, X } from 'lucide-react';
-import db from './data/questions.json';
-import type { Account, BoardQuestion, CategoryData, Player, SavedGameState, TriviaDatabase } from './types';
+import questionsUrl from './data/questions.json?url';
+import type { Account, BoardQuestion, CategoryData, Player, QuestionItem, SavedGameState, TriviaDatabase } from './types';
 import { currentUser, loadCurrentUser, onAuthChange, register, signIn, signOut } from './services/authService';
 import { clearHistory, getHistory, markGameCompleted, markPlayed, syncHistory } from './services/historyService';
 import { cachedGame, restoreGameState, saveGameState } from './services/gamePersistence';
 import { supabaseConfigured } from './services/supabaseClient';
 
-const data = db as TriviaDatabase;
 const tiers = [10, 20, 30, 40, 50] as const;
 const risk = (tier: number) => 60 - tier;
-const idFor = (category: CategoryData, tier: number, q: string) => `${category.id}::${tier}::${q}`;
+const idFor = (category: CategoryData, tier: number, question: QuestionItem) => question.id || `${category.id}::${tier}::${question.q}`;
 const shuffle = <T,>(items: T[]) => [...items].sort(() => Math.random() - .5);
 const freshPlayers = (user?: Account | null): Player[] => [{ id: crypto.randomUUID(), name: user?.username || 'მოთამაშე 1', score: 0 }, { id: crypto.randomUUID(), name: 'მოთამაშე 2', score: 0 }];
 
@@ -21,6 +20,8 @@ export default function App() {
   const [screen, setScreen] = useState<'auth'|'lobby'|'game'|'results'>(() => bootState?.screen || (bootUser ? 'lobby' : 'auth'));
   const [authMode, setAuthMode] = useState<'login'|'register'>('login');
   const [authError, setAuthError] = useState('');
+  const [questionData, setQuestionData] = useState<TriviaDatabase|null>(null);
+  const [dataLoadError, setDataLoadError] = useState(false);
   const [players, setPlayers] = useState<Player[]>(() => bootState?.players || freshPlayers(bootUser));
   const [timerSetting, setTimerSetting] = useState(bootState?.timerSetting ?? 30);
   const [board, setBoard] = useState<BoardQuestion[]>(() => bootState?.board || []);
@@ -39,21 +40,22 @@ export default function App() {
   const resolvingQuestion = useRef(false);
 
   const history = user ? getHistory(user.id) : null;
-  const totalQuestions = useMemo(() => [...data.regularCategories, data.matrixCategory].reduce((n,c) => n + tiers.reduce((m,t) => m + c.pool[String(t) as keyof typeof c.pool].length, 0), 0), []);
-  const categoriesTotal = data.regularCategories.length + 1;
+  const totalQuestions = useMemo(() => questionData ? [...questionData.regularCategories, questionData.matrixCategory].reduce((n,c) => n + tiers.reduce((m,t) => m + c.pool[String(t) as keyof typeof c.pool].length, 0), 0) : 0, [questionData]);
+  const categoriesTotal = questionData ? questionData.regularCategories.length + 1 : 0;
   const remaining = user ? Math.max(0, totalQuestions - (history?.playedQuestionIds.length || 0)) : totalQuestions;
   const completedCount = Object.keys(playedBoard).length;
   const setMessage = (message: string) => { setToast(message); window.setTimeout(() => setToast(''), 2600); };
 
   function makeBoard() {
-    const chosen = [...shuffle(data.regularCategories).slice(0, 5), data.matrixCategory];
+    if (!questionData) return;
+    const chosen = [...shuffle(questionData.regularCategories).slice(0, 5), questionData.matrixCategory];
     const played = user ? getHistory(user.id).playedQuestionIds : [];
     const next: BoardQuestion[] = [];
     chosen.forEach(category => tiers.forEach(tier => {
       const pool = category.pool[String(tier) as keyof typeof category.pool];
-      const available = pool.filter(q => !played.includes(idFor(category, tier, q.q)));
+      const available = pool.filter(q => !played.includes(idFor(category, tier, q)));
       const question = shuffle(available.length ? available : pool)[0];
-      next.push({ id: idFor(category, tier, question.q), category, tier, question, exhausted: available.length === 0 });
+      next.push({ id: idFor(category, tier, question), category, tier, question, exhausted: available.length === 0 });
     }));
     setBoard(next); setPlayedBoard({}); setScreen('game');
   }
@@ -76,6 +78,7 @@ export default function App() {
   const ranking = [...players].sort((a,b) => b.score - a.score);
 
   useEffect(() => { const unsubscribe = onAuthChange(account => { setUser(account); if (!account) setScreen('auth'); }); void loadCurrentUser().then(account => { if (account) setUser(account); }); return unsubscribe; }, []);
+  useEffect(() => { let cancelled=false; void fetch(questionsUrl).then(response=>{if(!response.ok)throw new Error();return response.json() as Promise<TriviaDatabase>;}).then(json=>{if(!cancelled)setQuestionData(json);}).catch(()=>{if(!cancelled)setDataLoadError(true);}); return ()=>{cancelled=true;}; },[]);
   useEffect(() => { if (!user) return; let cancelled=false; void syncHistory(user.id).then(()=>{if(!cancelled)setHistoryVersion(v=>v+1);}); void restoreGameState(user.id).then(saved=>{if(cancelled||!saved||currentUser()?.id!==user.id)return; applySavedState(saved);}); return ()=>{cancelled=true;}; }, [user?.id]);
   useEffect(() => {
     if (screen === 'auth') return;
@@ -83,6 +86,8 @@ export default function App() {
     saveGameState(snapshot);
   }, [screen,user?.id,players,timerSetting,board,playedBoard,active,revealed,seconds,pendingWrongQuestion,wrongPlayers,passedPlayers]);
   function applySavedState(saved: SavedGameState) { setScreen(saved.screen); setPlayers(saved.players); setTimerSetting(saved.timerSetting); setBoard(saved.board); setPlayedBoard(saved.playedBoard); setActive(saved.active); setRevealed(saved.revealed); setSeconds(saved.seconds); setPendingWrongQuestion(saved.pendingWrongQuestion); setWrongPlayers(saved.wrongPlayers||[]); setPassedPlayers(saved.passedPlayers||[]); }
+
+  if (!questionData) return <main className="min-h-[100dvh] grid place-items-center p-5"><section className="data-loading panel rounded-2xl p-6 text-center"><Brand/><p>{dataLoadError?'კითხვების ფაილი ვერ ჩაიტვირთა. განაახლეთ გვერდი.':'კითხვები იტვირთება…'}</p></section></main>;
 
   if (screen === 'auth') return <main className="auth-layout min-h-[100dvh] p-3 sm:p-6 lg:p-10"><div className="auth-shell mx-auto grid min-h-[min(820px,calc(100dvh-48px))] max-w-6xl overflow-hidden rounded-[28px]">
     <section className="auth-story"><Brand/><div className="story-copy"><span className="story-kicker">ქართული ცოდნის თამაში</span><h1>კითხვა გააღე.<br/>ქულა მოიპოვე.</h1><p>ექვსი თემა, მეგობრული შეჯიბრი და კითხვები, რომლებიც საუბარს აგრძელებს.</p></div><div className="story-board"><div className="story-board-head"><span>დღის დაფა</span><span>30 კითხვა</span></div><div className="story-board-grid">{['ისტორია','ბუნება','კინო','ენა','მატრიცა','სპორტი'].map((x,i)=><div key={x}><small>{String(i+1).padStart(2,'0')}</small><b>{x}</b><strong>{(i+1)*10}</strong></div>)}</div></div><div className="story-foot"><span className="story-dot"/>{supabaseConfigured?'პროგრესი თქვენს ანგარიშს მიჰყვება':'Supabase-ის დაკავშირების შემდეგ მონაცემები ანგარიშზე შეინახება'}</div></section>

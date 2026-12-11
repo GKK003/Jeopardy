@@ -22,7 +22,7 @@ async function supabaseAccount(id: string, email?: string | null): Promise<Accou
 }
 export async function register(username: string, login: string, password: string): Promise<Account> {
   if (supabaseConfigured && supabase) {
-    const { data, error } = await supabase.auth.signUp({ email: login, password, options: { data: { username } } });
+    const { data, error } = await supabase.auth.signUp({ email: login, password, options: { data: { username }, emailRedirectTo: window.location.origin } });
     if (error) throw localizedAuthError(error.message);
     if (!data.user) throw new Error('რეგისტრაცია ვერ დასრულდა. სცადეთ თავიდან.');
     if (!data.session) throw new Error('ანგარიში შეიქმნა. შესასვლელად დაადასტურეთ ელ-ფოსტაზე გამოგზავნილი ბმული.');

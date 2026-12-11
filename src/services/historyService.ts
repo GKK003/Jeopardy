@@ -17,13 +17,14 @@ export async function syncHistory(userId: string): Promise<UserHistory> {
   if(pending.length){const sent=await supabase.from('played_questions').upsert(pending.map(question_id=>({user_id:userId,question_id})),{onConflict:'user_id,question_id',ignoreDuplicates:true});pendingQuestionsSynced=!sent.error;if(pendingQuestionsSynced)localStorage.removeItem(pendingKey(userId));}
   let pendingGames:{id:string;user_id:string;players:Player[];played_question_ids:string[]}[]=[];
   try{pendingGames=JSON.parse(localStorage.getItem(pendingGameKey(userId))||'[]');}catch{pendingGames=[];}
-  if(pendingGames.length){const sent=await supabase.from('game_history').upsert(pendingGames,{onConflict:'id',ignoreDuplicates:true});if(!sent.error){localStorage.removeItem(pendingGameKey(userId));await deleteActiveGame(userId);}}
+  let pendingGamesSynced=true;
+  if(pendingGames.length){const sent=await supabase.from('game_history').upsert(pendingGames,{onConflict:'id',ignoreDuplicates:true});pendingGamesSynced=!sent.error;if(pendingGamesSynced){localStorage.removeItem(pendingGameKey(userId));await deleteActiveGame(userId);}}
   const ids:string[]=[];
   for(let offset=0;;offset+=1000){const page=await supabase.from('played_questions').select('question_id').eq('user_id',userId).range(offset,offset+999);if(page.error){console.error('მოთამაშის ისტორიის ჩატვირთვა ვერ მოხერხდა.');return getHistory(userId);}ids.push(...(page.data||[]).map(row=>row.question_id));if((page.data||[]).length<1000)break;}
   const games = await supabase.from('game_history').select('id',{count:'exact',head:true}).eq('user_id',userId);
   if (games.error) { console.error('მოთამაშის ისტორიის ჩატვირთვა ვერ მოხერხდა.'); return getHistory(userId); }
   const mergedIds = pendingQuestionsSynced ? ids : [...new Set([...ids,...pending])];
-  const history = { playedQuestionIds: mergedIds, questionsPlayed: mergedIds.length, gamesCompleted: games.count || 0 };
+  const history = { playedQuestionIds: mergedIds, questionsPlayed: mergedIds.length, gamesCompleted: (games.count || 0) + (pendingGamesSynced ? 0 : pendingGames.length) };
   writeHistory(userId, history);
   return history;
 }
