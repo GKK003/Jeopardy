@@ -1,4 +1,4 @@
-export interface QuestionItem { id?: string; q: string; a: string }
+export interface QuestionItem { id?: string; theme?: string; q: string; a: string }
 export interface DifficultyPool { "10": QuestionItem[]; "20": QuestionItem[]; "30": QuestionItem[]; "40": QuestionItem[]; "50": QuestionItem[] }
 export interface CategoryData { id: string; category: string; pool: DifficultyPool }
 export interface TriviaDatabase { regularCategories: CategoryData[]; matrixCategory: CategoryData }
