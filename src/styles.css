@@ -1,0 +1,5 @@
+@import url('https://fonts.googleapis.com/css2?family=Noto+Sans+Georgian:wght@400;500;600;700;800;900&display=swap');
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+:root{font-family:'Noto Sans Georgian',sans-serif;color:#f5f7ff;background:#080d18;font-synthesis:none;text-rendering:optimizeLegibility}*{box-sizing:border-box}body{margin:0;min-width:320px;min-height:100vh;background:radial-gradient(ellipse at 50% -20%,#1b2850 0,#0c1427 34%,#080d18 68%)}button,input{font:inherit}button{cursor:pointer}button:focus-visible,input:focus-visible{outline:2px solid #9b8cff;outline-offset:2px}.panel{border:1px solid #24314a;background:linear-gradient(145deg,rgba(21,31,54,.94),rgba(13,21,39,.94));box-shadow:0 20px 60px rgba(0,0,0,.25)}.board-cell{min-height:48px}.scrollbar-none::-webkit-scrollbar{display:none}.scrollbar-none{scrollbar-width:none}.glass{background:rgba(13,21,39,.85);backdrop-filter:blur(18px)}@keyframes appear{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}.animate-appear{animation:appear .2s ease-out}

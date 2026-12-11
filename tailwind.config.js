@@ -1,0 +1,1 @@
+export default { content: ['./index.html', './src/**/*.{ts,tsx}'], theme: { extend: { fontFamily: { sans: ['"Noto Sans Georgian"', 'sans-serif'] } } }, plugins: [] };
