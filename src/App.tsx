@@ -46,11 +46,14 @@ export default function App() {
 
   function makeBoard() {
     if (!questionData) return;
+    const matrixThemes = [...new Set(tiers.flatMap(tier => questionData.matrixCategory.pool[String(tier) as keyof typeof questionData.matrixCategory.pool].map(q => q.theme).filter((theme): theme is string => Boolean(theme))))];
+    const matrixTheme = shuffle(matrixThemes)[0];
     const chosen = [...shuffle(questionData.regularCategories).slice(0, 5), questionData.matrixCategory];
     const played = user ? getHistory(user.id).playedQuestionIds : [];
     const next: BoardQuestion[] = [];
     chosen.forEach(category => tiers.forEach(tier => {
-      const pool = category.pool[String(tier) as keyof typeof category.pool];
+      const allForTier = category.pool[String(tier) as keyof typeof category.pool];
+      const pool = category.id.startsWith('matrix') ? allForTier.filter(q => q.theme === matrixTheme) : allForTier;
       const available = pool.filter(q => !played.includes(idFor(category, tier, q)));
       const question = shuffle(available.length ? available : pool)[0];
       next.push({ id: idFor(category, tier, question), category, tier, question, exhausted: available.length === 0 });
@@ -136,7 +139,7 @@ function QuestionModal({active,players,outcomes,setOutcome,revealed,setRevealed,
   const letters=Array.from(active.question.a.replace(/\s/g,'')).slice(0,3);
   return <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/65 p-0 sm:items-center sm:p-5" onClick={close}>
     <section role="dialog" aria-modal="true" aria-label="კითხვის ფანჯარა" onClick={e=>e.stopPropagation()} className="question-sheet animate-appear flex max-h-[96dvh] w-full max-w-3xl flex-col overflow-y-auto rounded-t-[26px] p-5 sm:rounded-[26px] sm:p-7">
-      <header className="flex items-start justify-between gap-3"><div className="min-w-0"><span className="question-kicker">{matrix?`მატრიცა: "${active.question.theme||''}"`:active.category.category} <span>·</span> {active.tier} ქულა</span><h2 className="mt-2 text-2xl font-bold sm:text-3xl">კითხვის ფანჯარა</h2></div><button onClick={close} aria-label="დახურვა" className="question-close grid size-10 shrink-0 place-items-center rounded-full"><X size={18}/></button></header>
+      <header className="flex items-start justify-between gap-3"><div className="min-w-0"><span className="question-kicker">{matrix?`მატრიცა: "${active.question.theme||''}"`:active.category.category} <span>·</span> {active.tier} ქულა</span>{matrix&&<span className="mt-1 block text-[10px] text-slate-500">კითხვები: Open Trivia DB · CC BY-SA 4.0</span>}<h2 className="mt-2 text-2xl font-bold sm:text-3xl">კითხვის ფანჯარა</h2></div><button onClick={close} aria-label="დახურვა" className="question-close grid size-10 shrink-0 place-items-center rounded-full"><X size={18}/></button></header>
       <div className="question-values mt-4 grid grid-cols-2 gap-2"><div><strong>+{active.tier}</strong><span>სწორი პასუხი</span></div><div><strong>−{risk(active.tier)}</strong><span>არასწორი პასუხი</span></div></div>
       {timer>0&&<div className="mt-4"><div className="mb-1.5 flex justify-between text-xs text-slate-500"><span>პასუხის დრო</span><span>{seconds} წმ</span></div><div className="h-1.5 overflow-hidden rounded-full bg-slate-200"><div className={`h-full transition-all duration-1000 ${seconds<=5?'bg-rose-500':'bg-amber-500'}`} style={{width:`${Math.max(0,seconds/timer*100)}%`}}/></div></div>}
       <div className="my-6"><div className="question-text text-lg font-semibold leading-relaxed sm:text-2xl">{active.question.q}</div>{matrix&&<div className="mt-5 flex gap-2" aria-label="სამი ასოს უჯრა">{[0,1,2].map(i=><div key={i} className="matrix-letter grid size-12 place-items-center rounded-lg text-xl font-bold sm:size-14">{revealed?(letters[i]||'·'):'_'}</div>)}</div>}{revealed&&<div className="answer-reveal animate-appear mt-4 rounded-xl p-3"><div className="text-xs font-bold">პასუხი</div><div className="mt-1 text-lg font-bold">{active.question.a}</div></div>}</div>
