@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, CircleHelp, Clock3, Crown, LogOut, Minus, Plus, RotateCcw, Sparkles, Trophy, UserRound, X } from 'lucide-react';
 import questionsUrl from './data/questions.json?url';
-import type { Account, BoardQuestion, CategoryData, Player, QuestionItem, SavedGameState, TriviaDatabase } from './types';
+import type { Account, BoardQuestion, CategoryData, Player, PlayerOutcome, QuestionItem, SavedGameState, TriviaDatabase } from './types';
 import { currentUser, loadCurrentUser, onAuthChange, register, signIn, signOut } from './services/authService';
 import { clearHistory, getHistory, markGameCompleted, markPlayed, syncHistory } from './services/historyService';
 import { cachedGame, restoreGameState, saveGameState } from './services/gamePersistence';
@@ -32,9 +32,7 @@ export default function App() {
   const [showProfile, setShowProfile] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
   const [headerPopover, setHeaderPopover] = useState('');
-  const [pendingWrongQuestion, setPendingWrongQuestion] = useState<string | null>(() => bootState?.pendingWrongQuestion || null);
-  const [wrongPlayers, setWrongPlayers] = useState<string[]>(() => bootState?.wrongPlayers || []);
-  const [passedPlayers, setPassedPlayers] = useState<string[]>(() => bootState?.passedPlayers || []);
+  const [playerOutcomes, setPlayerOutcomes] = useState<Record<string,PlayerOutcome>>(() => bootState?.playerOutcomes || {});
   const [, setHistoryVersion] = useState(0);
   const [toast, setToast] = useState('');
   const resolvingQuestion = useRef(false);
@@ -59,10 +57,27 @@ export default function App() {
     }));
     setBoard(next); setPlayedBoard({}); setScreen('game');
   }
-  function openQuestion(q: BoardQuestion) { if (playedBoard[q.id] !== undefined) return; resolvingQuestion.current=false; setPendingWrongQuestion(null); setWrongPlayers([]); setPassedPlayers(players.map(p=>p.id)); setActive(q); setRevealed(false); setSeconds(timerSetting); }
-  async function closeQuestion() { if (pendingWrongQuestion) { if (user) await markPlayed(user.id, pendingWrongQuestion); setPlayedBoard(v => ({ ...v, [pendingWrongQuestion]: 'pass' })); } setPendingWrongQuestion(null); setActive(null); }
-  async function resolve(outcome: number | 'pass', playerId?: string) { if (!active || resolvingQuestion.current) return; resolvingQuestion.current=true; if (user) await markPlayed(user.id, active.id); setPlayedBoard(v => ({ ...v, [active.id]: outcome })); if (outcome !== 'pass' && playerId) setPlayers(v => v.map(p => p.id === playerId ? { ...p, score: p.score + outcome } : p)); setPendingWrongQuestion(null); setActive(null); }
-  async function skipQuestion() { if (!revealed && active) setMessage(`პასუხი: ${active.question.a}`); await resolve('pass'); }
+  function openQuestion(q: BoardQuestion) { if (playedBoard[q.id] !== undefined) return; resolvingQuestion.current=false; setPlayerOutcomes(Object.fromEntries(players.map(p=>[p.id,'pass']))); setActive(q); setRevealed(false); setSeconds(timerSetting); }
+  function setPlayerOutcome(playerId:string,next:PlayerOutcome) {
+    if(!active)return;
+    const previous=playerOutcomes[playerId]||'pass';
+    if(previous===next)return;
+    const value=(outcome:PlayerOutcome)=>outcome==='correct'?active.tier:outcome==='wrong'?-risk(active.tier):0;
+    const difference=value(next)-value(previous);
+    setPlayers(v=>v.map(p=>p.id===playerId?{...p,score:p.score+difference}:p));
+    setPlayerOutcomes(v=>({...v,[playerId]:next}));
+  }
+  async function finishQuestion(forcePass=false) {
+    if(!active||resolvingQuestion.current)return;
+    resolvingQuestion.current=true;
+    const outcomeTotal=forcePass?0:players.reduce((sum,p)=>{const outcome=playerOutcomes[p.id]||'pass';return sum+(outcome==='correct'?active.tier:outcome==='wrong'?-risk(active.tier):0);},0);
+    if(forcePass){setPlayers(v=>v.map(p=>{const outcome=playerOutcomes[p.id]||'pass';const old=outcome==='correct'?active.tier:outcome==='wrong'?-risk(active.tier):0;return {...p,score:p.score-old};}));setPlayerOutcomes(Object.fromEntries(players.map(p=>[p.id,'pass'])));}
+    if(user)await markPlayed(user.id,active.id);
+    setPlayedBoard(v=>({...v,[active.id]:forcePass?'pass':outcomeTotal}));
+    setActive(null);
+  }
+  async function closeQuestion() { if(Object.values(playerOutcomes).some(outcome=>outcome!=='pass'))await finishQuestion(false);else setActive(null); }
+  async function skipQuestion() { if(!revealed&&active)setMessage(`პასუხი: ${active.question.a}`); await finishQuestion(true); }
   useEffect(() => { if (!active || !timerSetting || seconds <= 0) return; const id = window.setTimeout(() => setSeconds(s => s - 1), 1000); return () => window.clearTimeout(id); }, [active, seconds, timerSetting]);
   useEffect(() => { if (active && timerSetting > 0 && seconds === 0) { setRevealed(true); setMessage('დრო ამოიწურა'); } }, [seconds, active, timerSetting]);
 
@@ -82,10 +97,10 @@ export default function App() {
   useEffect(() => { if (!user) return; let cancelled=false; void syncHistory(user.id).then(()=>{if(!cancelled)setHistoryVersion(v=>v+1);}); void restoreGameState(user.id).then(saved=>{if(cancelled||!saved||currentUser()?.id!==user.id)return; applySavedState(saved);}); return ()=>{cancelled=true;}; }, [user?.id]);
   useEffect(() => {
     if (screen === 'auth') return;
-    const snapshot: SavedGameState = { screen, userId: user?.id || null, players, timerSetting, board, playedBoard, active, revealed, seconds, pendingWrongQuestion, wrongPlayers, passedPlayers };
+    const snapshot: SavedGameState = { screen, userId: user?.id || null, players, timerSetting, board, playedBoard, active, revealed, seconds, playerOutcomes };
     saveGameState(snapshot);
-  }, [screen,user?.id,players,timerSetting,board,playedBoard,active,revealed,seconds,pendingWrongQuestion,wrongPlayers,passedPlayers]);
-  function applySavedState(saved: SavedGameState) { setScreen(saved.screen); setPlayers(saved.players); setTimerSetting(saved.timerSetting); setBoard(saved.board); setPlayedBoard(saved.playedBoard); setActive(saved.active); setRevealed(saved.revealed); setSeconds(saved.seconds); setPendingWrongQuestion(saved.pendingWrongQuestion); setWrongPlayers(saved.wrongPlayers||[]); setPassedPlayers(saved.passedPlayers||[]); }
+  }, [screen,user?.id,players,timerSetting,board,playedBoard,active,revealed,seconds,playerOutcomes]);
+  function applySavedState(saved: SavedGameState) { setScreen(saved.screen); setPlayers(saved.players); setTimerSetting(saved.timerSetting); setBoard(saved.board); setPlayedBoard(saved.playedBoard); setActive(saved.active); setRevealed(saved.revealed); setSeconds(saved.seconds); setPlayerOutcomes(saved.playerOutcomes||{}); resolvingQuestion.current=false; }
 
   if (!questionData) return <main className="min-h-[100dvh] grid place-items-center p-5"><section className="data-loading panel rounded-2xl p-6 text-center"><Brand/><p>{dataLoadError?'კითხვების ფაილი ვერ ჩაიტვირთა. განაახლეთ გვერდი.':'კითხვები იტვირთება…'}</p></section></main>;
 
@@ -110,17 +125,15 @@ export default function App() {
     <section className="grid min-h-0 flex-1 grid-cols-6 grid-rows-[minmax(52px,.82fr)_repeat(5,minmax(48px,1fr))] gap-1 sm:gap-2.5" aria-label="სათამაშო დაფა">{board.filter((_,i)=>i%5===0).map(item=><div key={item.category.id} className="relative flex min-w-0 items-center justify-center rounded-lg border border-violet-300/15 bg-[#171f38] px-1 text-center text-[clamp(9px,2.2vw,14px)] font-bold leading-tight text-violet-100 sm:rounded-xl sm:px-2" onClick={()=>setHeaderPopover(headerPopover===item.category.id?'':item.category.id)}><span className="line-clamp-3 break-words">{item.category.category}</span>{headerPopover===item.category.id&&<div className="absolute left-1/2 top-full z-20 mt-2 w-56 -translate-x-1/2 rounded-xl border border-slate-600 bg-slate-900 p-3 text-xs shadow-xl">{item.category.category}</div>}</div>)}
       {tiers.flatMap((tier,row)=>board.filter((_,i)=>i%5===row).map(q=>{const outcome=playedBoard[q.id];const done=outcome!==undefined;return <button key={q.id} onClick={()=>openQuestion(q)} disabled={done} className={`board-cell flex min-w-0 flex-col items-center justify-center rounded-lg border px-0.5 transition active:scale-[.98] sm:rounded-xl sm:px-2 ${done?'border-slate-800 bg-[#0d1424] opacity-55':'border-[#344465] bg-gradient-to-br from-[#1c2b4a] to-[#111b31] hover:border-violet-300/60 hover:from-[#27375e]'} ${q.exhausted&&!done?'ring-1 ring-inset ring-amber-400/30':''}`} aria-label={`${q.category.category}, ${tier} ქულა${q.exhausted?' — ამ დონის ყველა კითხვა ნათამაშებია':''}`} title={q.exhausted?'ამ დონის ყველა კითხვა ნათამაშებია':''}>{done?<span className={`text-sm font-extrabold sm:text-xl ${outcome==='pass'?'text-slate-400':Number(outcome)>=0?'text-emerald-300':'text-rose-300'}`}>{outcome==='pass'?'0':`${Number(outcome)>0?'+':''}${outcome}`}</span>:<><span className="text-base font-extrabold tabular-nums text-violet-200 sm:text-2xl">{tier}</span><span className="mt-0.5 text-[8px] leading-none text-rose-300/70 sm:text-[10px]">−{risk(tier)}</span>{q.exhausted&&<span className="mt-1 truncate text-[7px] leading-none text-amber-300 sm:text-[9px]">ნათამაშებია</span>}</>}</button>}))}</section>
     <div className="flex shrink-0 items-center justify-between px-1 pb-[max(env(safe-area-inset-bottom),2px)] text-[10px] text-slate-500 sm:text-xs"><span>სათამაშო დაფა · აირჩიე კითხვა</span><span>ქულა: სწორი +X · შეცდომა −{risk(10)}…−{risk(50)}</span></div></div>
-    {active&&<QuestionModal key={active.id} active={active} players={players} revealed={revealed} setRevealed={setRevealed} seconds={seconds} timer={timerSetting} wrongPlayers={wrongPlayers} passedPlayers={passedPlayers} setPassedPlayers={setPassedPlayers} close={closeQuestion} correct={id=>resolve(active.tier,id)} incorrect={id=>{if(wrongPlayers.includes(id))return;setPendingWrongQuestion(active.id);setWrongPlayers(v=>[...v,id]);setPassedPlayers(v=>v.filter(x=>x!==id));setPlayers(v=>v.map(p=>p.id===id?{...p,score:p.score-risk(active.tier)}:p));}} skip={skipQuestion}/>}{toast&&<Toast>{toast}</Toast>}
+    {active&&<QuestionModal key={active.id} active={active} players={players} outcomes={playerOutcomes} setOutcome={setPlayerOutcome} revealed={revealed} setRevealed={setRevealed} seconds={seconds} timer={timerSetting} close={closeQuestion} finish={()=>void finishQuestion()} skip={skipQuestion}/>}{toast&&<Toast>{toast}</Toast>}
   </main>;
 }
 
 function Brand({compact=false}:{compact?:boolean}){return <div className="flex items-center gap-3"><div className="brand-mark grid size-10 place-items-center rounded-xl text-sm font-black">ჯ</div><div><div className="font-extrabold tracking-tight">ჯეოპარდი</div>{!compact&&<div className="text-[10px] font-semibold uppercase tracking-[.16em] text-slate-500">ითამაშე · ისწავლე · გაიმარჯვე</div>}</div></div>}
 function Field({label,name,placeholder,type='text'}:{label:string;name:string;placeholder:string;type?:string}){return <label className="block"><span className="mb-2 block text-sm font-semibold text-slate-300">{label}</span><input required name={name} type={type} placeholder={placeholder} autoComplete={name==='password'?'current-password':'username'} className="min-h-12 w-full rounded-xl border border-slate-700 bg-slate-950/50 px-4 text-sm placeholder:text-slate-600"/></label>}
-function QuestionModal({active,players,revealed,setRevealed,seconds,timer,wrongPlayers,passedPlayers,setPassedPlayers,close,correct,incorrect,skip}:{active:BoardQuestion;players:Player[];revealed:boolean;setRevealed:(v:boolean)=>void;seconds:number;timer:number;wrongPlayers:string[];passedPlayers:string[];setPassedPlayers:(v:string[]|((prev:string[])=>string[]))=>void;close:()=>void;correct:(id:string)=>void;incorrect:(id:string)=>void;skip:()=>void}){
+function QuestionModal({active,players,outcomes,setOutcome,revealed,setRevealed,seconds,timer,close,finish,skip}:{active:BoardQuestion;players:Player[];outcomes:Record<string,PlayerOutcome>;setOutcome:(id:string,outcome:PlayerOutcome)=>void;revealed:boolean;setRevealed:(v:boolean)=>void;seconds:number;timer:number;close:()=>void;finish:()=>void;skip:()=>void}){
   const matrix=active.category.id==='matrix';
   const letters=Array.from(active.question.a.replace(/\s/g,'')).slice(0,3);
-  function markWrong(id:string){if(wrongPlayers.includes(id))return;incorrect(id);}
-  function markPass(id:string){if(!passedPlayers.includes(id))setPassedPlayers(v=>[...v,id]);}
   return <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/65 p-0 sm:items-center sm:p-5" onClick={close}>
     <section role="dialog" aria-modal="true" aria-label="კითხვის ფანჯარა" onClick={e=>e.stopPropagation()} className="question-sheet animate-appear flex max-h-[96dvh] w-full max-w-3xl flex-col overflow-y-auto rounded-t-[26px] p-5 sm:rounded-[26px] sm:p-7">
       <header className="flex items-start justify-between gap-3"><div className="min-w-0"><span className="question-kicker">{active.category.category} <span>·</span> {active.tier} ქულა</span><h2 className="mt-2 text-2xl font-bold sm:text-3xl">კითხვის ფანჯარა</h2></div><button onClick={close} aria-label="დახურვა" className="question-close grid size-10 shrink-0 place-items-center rounded-full"><X size={18}/></button></header>
@@ -128,8 +141,8 @@ function QuestionModal({active,players,revealed,setRevealed,seconds,timer,wrongP
       {timer>0&&<div className="mt-4"><div className="mb-1.5 flex justify-between text-xs text-slate-500"><span>პასუხის დრო</span><span>{seconds} წმ</span></div><div className="h-1.5 overflow-hidden rounded-full bg-slate-200"><div className={`h-full transition-all duration-1000 ${seconds<=5?'bg-rose-500':'bg-amber-500'}`} style={{width:`${Math.max(0,seconds/timer*100)}%`}}/></div></div>}
       <div className="my-6"><div className="question-text text-lg font-semibold leading-relaxed sm:text-2xl">{active.question.q}</div>{matrix&&<div className="mt-5 flex gap-2" aria-label="სამი ასოს უჯრა">{[0,1,2].map(i=><div key={i} className="matrix-letter grid size-12 place-items-center rounded-lg text-xl font-bold sm:size-14">{revealed?(letters[i]||'·'):'_'}</div>)}</div>}{revealed&&<div className="answer-reveal animate-appear mt-4 rounded-xl p-3"><div className="text-xs font-bold">პასუხი</div><div className="mt-1 text-lg font-bold">{active.question.a}</div></div>}</div>
       <div className="mb-3 flex items-center justify-between"><h3 className="text-sm font-bold">მოთამაშის პასუხი</h3><button onClick={()=>setRevealed(true)} disabled={revealed} className="reveal-button rounded-lg px-3 py-2 text-xs font-bold disabled:opacity-40">პასუხის ჩვენება</button></div>
-      <div className="player-outcomes">{players.map((p,i)=><div key={p.id} className="player-outcome-row"><div className="player-identity"><span className="player-number">{String(i+1).padStart(2,'0')}</span><span className="truncate font-bold">{p.name}</span><span className="player-score">{p.score>0?'+':''}{p.score}</span></div><div className="outcome-buttons"><button onClick={()=>correct(p.id)} className="outcome-correct"><b>+{active.tier}</b><span>სწორია</span></button><button onClick={()=>markWrong(p.id)} disabled={wrongPlayers.includes(p.id)} className="outcome-wrong"><b>−{risk(active.tier)}</b><span>{wrongPlayers.includes(p.id)?'უკვე მონიშნულია':'არასწორია'}</span></button><button onClick={()=>markPass(p.id)} className={`outcome-pass ${passedPlayers.includes(p.id)||passedPlayers.length===0?'is-selected':''}`}><b>0</b><span>არ უპასუხა</span></button></div></div>)}</div>
-      <button onClick={skip} className="finish-question mt-4 min-h-12 rounded-xl text-sm font-bold">კითხვის ավարտება · 0 ქულა</button>
+      <div className="player-outcomes">{players.map((p,i)=>{const outcome=outcomes[p.id]||'pass';return <div key={p.id} className="player-outcome-row"><div className="player-identity"><span className="player-number">{String(i+1).padStart(2,'0')}</span><span className="truncate font-bold">{p.name}</span><span className={`player-score ${p.score<0?'negative':''}`}>{p.score>0?'+':''}{p.score}</span></div><div className="outcome-buttons"><button aria-pressed={outcome==='correct'} onClick={()=>setOutcome(p.id,'correct')} className={`outcome-correct ${outcome==='correct'?'is-selected':''}`}><b>+{active.tier}</b><span>სწორია</span></button><button aria-pressed={outcome==='wrong'} onClick={()=>setOutcome(p.id,'wrong')} className={`outcome-wrong ${outcome==='wrong'?'is-selected':''}`}><b>−{risk(active.tier)}</b><span>არასწორია</span></button><button aria-pressed={outcome==='pass'} onClick={()=>setOutcome(p.id,'pass')} className={`outcome-pass ${outcome==='pass'?'is-selected':''}`}><b>0</b><span>არ უპასუხა</span></button></div></div>})}</div>
+      <div className="question-footer-actions"><button onClick={skip} className="question-skip">გამოტოვება (0)</button><button onClick={finish} className="finish-question mt-4 min-h-12 rounded-xl text-sm font-bold">კითხვის დასრულება · ქულების შენახვა</button></div>
     </section>
   </div>
 }

@@ -5,9 +5,10 @@ export interface TriviaDatabase { regularCategories: CategoryData[]; matrixCateg
 export interface Account { id: string; username: string; login: string; passwordHash?: string; passwordSalt?: string }
 export interface UserHistory { playedQuestionIds: string[]; gamesCompleted: number; questionsPlayed: number }
 export interface Player { id: string; name: string; score: number }
+export type PlayerOutcome = 'correct'|'wrong'|'pass';
 export interface BoardQuestion { id: string; category: CategoryData; tier: 10 | 20 | 30 | 40 | 50; question: QuestionItem; exhausted: boolean }
 export interface SavedGameState {
   screen: 'lobby'|'game'|'results'; userId: string | null; players: Player[]; timerSetting: number;
   board: BoardQuestion[]; playedBoard: Record<string, number|'pass'>; active: BoardQuestion|null;
-  revealed: boolean; seconds: number; pendingWrongQuestion: string|null; wrongPlayers: string[]; passedPlayers: string[];
+  revealed: boolean; seconds: number; playerOutcomes: Record<string, PlayerOutcome>;
 }
